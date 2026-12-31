@@ -6,14 +6,14 @@ to the Hermes agent (stub in V1).
 
 Tenant isolation
 ----------------
-The webhook is **unauthenticated** (Meta doesn't sign POSTs with our auth
-tokens).  Instead, the tenant is resolved from the
-``phone_number_id`` field in the payload.  Once the tenant is found,
-``TenantContext`` is established and every subsequent DB write is scoped to
-that tenant at the SQL level.
+Meta POST requests are authenticated by validating ``X-Hub-Signature-256``
+against the raw request body and configured ``META_APP_SECRET`` before any
+payload is parsed or tenant lookup is performed.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 from typing import Any
 
@@ -128,9 +128,20 @@ async def receive_whatsapp_message(
     4. Store the inbound message + dispatch to the Hermes agent (stub).
     5. Store the agent's reply and send it back via the WhatsApp API.
     """
+    # Authenticate the exact raw bytes sent by Meta before parsing or processing.
+    if not settings.META_APP_SECRET:
+        raise HTTPException(status_code=503, detail="WhatsApp webhook signature verification is not configured")
+    raw_body = await req.body()
+    signature = req.headers.get("X-Hub-Signature-256", "")
+    if not signature.startswith("sha256="):
+        raise HTTPException(status_code=401, detail="Missing or invalid webhook signature")
+    expected = "sha256=" + hmac.new(settings.META_APP_SECRET.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(signature, expected):
+        raise HTTPException(status_code=401, detail="Invalid webhook signature")
+
     try:
-        body: dict[str, Any] = await req.json()
-    except Exception:
+        body: dict[str, Any] = json.loads(raw_body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
         raise HTTPException(status_code=400, detail="Invalid JSON body")
 
     # --- 1. Extract phone_number_id and message ---
