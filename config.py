@@ -25,6 +25,16 @@ class Settings(BaseSettings):
     # Required — fail closed if missing or blank.
     SECRET: str = os.environ.get("MOWAZAF_SECRET", "")
 
+    @field_validator("SECRET")
+    @classmethod
+    def validate_secret(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 32 or value.upper().startswith("REPLACE_") or value.upper().startswith("CHANGE_ME"):
+            raise ValueError(
+                "MOWAZAF_SECRET must be a unique random secret of at least 32 characters; generate one with secrets.token_urlsafe(32)."
+            )
+        return value
+
     # Raw string of origins (comma-separated).
     # We avoid pydantic complex decoding for test stability.
     CORS_ORIGINS: str = "http://localhost:3000"
