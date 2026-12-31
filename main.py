@@ -86,16 +86,6 @@ async def whatsapp_callback_url():
     return {"public_base_url": base, "whatsapp_webhook_path": path, "callback_url": f"{base}{path}"}
 
 
-@app.get("/debug/token")
-async def debug_token():
-    from config import settings
-    import os
-    return {
-        "WHATSAPP_VERIFY_TOKEN": settings.WHATSAPP_VERIFY_TOKEN,
-        "DOTENV_LOADED": os.environ.get("MOWAZAF_WHATSAPP_VERIFY_TOKEN", "NOT_SET"),
-    }
-
-
 @app.get("/debug/test_alias")
 async def test_alias(hub_verify_token: str = Query(default="", alias="hub.verify_token")):
     return {"hub_verify_token": hub_verify_token}

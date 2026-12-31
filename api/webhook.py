@@ -6,14 +6,14 @@ to the Hermes agent (stub in V1).
 
 Tenant isolation
 ----------------
-The webhook is **unauthenticated** (Meta doesn't sign POSTs with our auth
-tokens).  Instead, the tenant is resolved from the
-``phone_number_id`` field in the payload.  Once the tenant is found,
-``TenantContext`` is established and every subsequent DB write is scoped to
-that tenant at the SQL level.
+Meta POST requests are authenticated by validating ``X-Hub-Signature-256``
+against the raw request body and configured ``META_APP_SECRET`` before any
+payload is parsed or tenant lookup is performed.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 from typing import Any
 
@@ -33,6 +33,20 @@ from hermes_client import dispatch_to_agent
 router = APIRouter()
 
 # ── WhatsApp payload parsing helpers ─────────────────────────────────────
+
+
+def _verify_meta_signature(raw_body: bytes, signature: str, app_secret: str) -> bool:
+    """Return True only for a valid Meta SHA-256 signature over the exact body bytes."""
+    if not app_secret or not signature.startswith("sha256="):
+        return False
+    try:
+        supplied = signature.encode("ascii")
+    except UnicodeEncodeError:
+        return False
+    expected = b"sha256=" + hmac.new(
+        app_secret.encode("utf-8"), raw_body, hashlib.sha256
+    ).hexdigest().encode("ascii")
+    return hmac.compare_digest(supplied, expected)
 
 
 def _extract_payload(payload: dict) -> tuple[str | None, str | None, str | None]:
@@ -128,9 +142,17 @@ async def receive_whatsapp_message(
     4. Store the inbound message + dispatch to the Hermes agent (stub).
     5. Store the agent's reply and send it back via the WhatsApp API.
     """
+    # Authenticate the exact raw bytes sent by Meta before parsing or processing.
+    if not settings.META_APP_SECRET:
+        raise HTTPException(status_code=503, detail="WhatsApp webhook signature verification is not configured")
+    raw_body = await req.body()
+    signature = req.headers.get("X-Hub-Signature-256", "")
+    if not _verify_meta_signature(raw_body, signature, settings.META_APP_SECRET):
+        raise HTTPException(status_code=401, detail="Missing or invalid webhook signature")
+
     try:
-        body: dict[str, Any] = await req.json()
-    except Exception:
+        body: dict[str, Any] = json.loads(raw_body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
         raise HTTPException(status_code=400, detail="Invalid JSON body")
 
     # --- 1. Extract phone_number_id and message ---

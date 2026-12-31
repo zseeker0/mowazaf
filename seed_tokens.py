@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from datetime import datetime
 
@@ -9,6 +10,10 @@ TENANT_SLUGS = ["sika", "hassan"]
 
 
 def main():
+    if os.environ.get("MOWAZAF_ALLOW_SEED_TOKENS") != "true":
+        raise SystemExit(
+            "Refusing to generate bearer tokens. Set MOWAZAF_ALLOW_SEED_TOKENS=true only in a controlled local development environment."
+        )
     con = sqlite3.connect(DB_PATH)
     con.row_factory = sqlite3.Row
     cur = con.cursor()
@@ -30,7 +35,7 @@ def main():
         # For MVP testing we don't need a users table; endpoints only validate JWT signature
         # and read tenant_id from the token.
         for role in ["agent", "admin"]:
-            token = create_access_token(data={"role": role}, tenant_id=tenant_id)
+            token = create_access_token(data={"sub": f"seed:{slug}:{role}", "role": role}, tenant_id=tenant_id)
             print(f"role={role}")
             print(token)
         # separate block
