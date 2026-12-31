@@ -35,6 +35,20 @@ router = APIRouter()
 # ── WhatsApp payload parsing helpers ─────────────────────────────────────
 
 
+def _verify_meta_signature(raw_body: bytes, signature: str, app_secret: str) -> bool:
+    """Return True only for a valid Meta SHA-256 signature over the exact body bytes."""
+    if not app_secret or not signature.startswith("sha256="):
+        return False
+    try:
+        supplied = signature.encode("ascii")
+    except UnicodeEncodeError:
+        return False
+    expected = b"sha256=" + hmac.new(
+        app_secret.encode("utf-8"), raw_body, hashlib.sha256
+    ).hexdigest().encode("ascii")
+    return hmac.compare_digest(supplied, expected)
+
+
 def _extract_payload(payload: dict) -> tuple[str | None, str | None, str | None]:
     """Extract ``phone_number_id``, ``from_number``, and ``text`` from a
     WhatsApp Cloud API webhook payload.
@@ -133,11 +147,8 @@ async def receive_whatsapp_message(
         raise HTTPException(status_code=503, detail="WhatsApp webhook signature verification is not configured")
     raw_body = await req.body()
     signature = req.headers.get("X-Hub-Signature-256", "")
-    if not signature.startswith("sha256="):
+    if not _verify_meta_signature(raw_body, signature, settings.META_APP_SECRET):
         raise HTTPException(status_code=401, detail="Missing or invalid webhook signature")
-    expected = "sha256=" + hmac.new(settings.META_APP_SECRET.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(signature, expected):
-        raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
     try:
         body: dict[str, Any] = json.loads(raw_body)
